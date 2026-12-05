@@ -1,0 +1,10 @@
+{
+  "sequence": 44,
+  "sealedAt": "2026-12-05T00:00:57.355Z",
+  "leafCount": 854,
+  "digest": "2edf367a84ddf0d970b41ad9cd72be25541e80b8d759b11827cb0924b610dd74",
+  "bitcoinBlockHeight": 978825,
+  "bitcoinBlockTime": "2026-12-05T02:27:22.000Z",
+  "rfc3161Url": "https://freetsa.org/tsr",
+  "rfc3161Time": "2026-12-05T00:00:59.000Z"
+}
