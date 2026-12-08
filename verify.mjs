@@ -221,17 +221,24 @@ async function listOtsAttestations(timestamp, msg, hash) {
 // src/lib/rfc3161.ts
 var TRUSTED_AUTHORITIES = [
   {
+    kind: "ecdsa",
     name: "FreeTSA",
     curve: "P-384",
     fieldBytes: 48,
     spki: "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEohXhobLWy4cYsdKOFALpjUsB1FJTntwwb7PH2LOfNMAA1ufaKhkgsdeW6etU0pl5MC5tSVuPF52yy4sz+mbY3L7IVdx/bs9m0ud7IA14YNcC2yIQLa2gvnxwsrR3rlWr"
+  },
+  {
+    kind: "rsa",
+    name: "Sectigo",
+    spki: "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAsv/DbUvcUNlFLQURd9m4+1St5+JudFKo5P803Iks4mFeNB9SymodP6BJJWBuNhOFQj9w77AVAeg5qQpA2dIwp2QTyBHr2h9eWSTkMBVj9mV6+WI5SaW+vDZW7PhJTbysd9v9WB3Xt6qlEi8m47pcTy8+k/OfhziKiuzNQXqfC7KcoRD/6up8OZBsU0qxr7n5nh/iRfAp1QXFTBQONBZSGIdHAyVRYYX033VoC8v71rizEKCpH97Pxbwcn9eq9K7W8h5v4npsMUoqCS/c8mQwylDQGx15dHYV6NlcVFdjXD11l7qCrIy/unH5OlZtgx58QJRXRbGgQyBdSTpEpwuj3i5Qc52Z9m7hd7yCGCXKujf83hUQpOPx1w8+84EbEUTHVAfq4cpORaGWgY8NJy6txmd3wpS1MeXrOaVAMczTgzAZ+yZBWIqdgQBgTxEeXldEToZOrRkxvn1IjIlfr4I4NWJz+Rb52FshLVnkA/wdoad789Eb7XZDNKd4oMmnc636TgauaaVZP2LLoU0JD/fYr53hwBn4uXu5ZsSfpnqAT60S7szJm/Na882xEoyRzLJ+UVbXOlHLO63DKkAtdz1CDuwWxgRE1drnwplepT06dz+1yTr5p1AkUz21bzE6cT/8/kjh4OPzggYYqrOBQPfuKEL5ZJPcN9jRgEpYvRlq5ucCAwEAAQ=="
   }
 ];
 var OID = {
   sha256: "608648016503040201",
   tstInfo: "2a864886f70d0109100104",
   contentTypeAttribute: "2a864886f70d010903",
-  messageDigestAttribute: "2a864886f70d010904"
+  messageDigestAttribute: "2a864886f70d010904",
+  rsaEncryption: "2a864886f70d010101"
 };
 var DIGEST_ALGORITHMS = {
   "608648016503040201": "SHA-256",
@@ -242,6 +249,11 @@ var ECDSA_ALGORITHMS = {
   "2a8648ce3d040302": "SHA-256",
   "2a8648ce3d040303": "SHA-384",
   "2a8648ce3d040304": "SHA-512"
+};
+var RSA_ALGORITHMS = {
+  "2a864886f70d01010b": "SHA-256",
+  "2a864886f70d01010c": "SHA-384",
+  "2a864886f70d01010d": "SHA-512"
 };
 function readDer(bytes, offset) {
   const tag = bytes[offset];
@@ -308,14 +320,14 @@ function webCryptoBytes(bytes) {
 }
 async function verifyTimeStampResponse(bytes, digest2) {
   const [statusInfo, token] = children(expect(readDer(bytes, 0), 48, "response").content);
-  const statusInteger = expect(
-    children(expect(statusInfo, 48, "status").content)[0],
-    2,
-    "status"
-  );
+  const statusParts = children(expect(statusInfo, 48, "status").content);
+  const statusInteger = expect(statusParts[0], 2, "status");
   const status = statusInteger.content.reduce((n, b) => n * 256 + b, 0);
   if (status !== 0 && status !== 1 || !token) {
-    throw new Error(`Timestamp authority refused (status ${status})`);
+    const statusString = statusParts[1]?.tag === 48 ? children(statusParts[1].content).filter((item) => item.tag === 12).map((item) => new TextDecoder().decode(item.content)).join("; ") : "";
+    throw new Error(
+      `Timestamp authority refused (status ${status}${statusString ? `: ${statusString}` : ""})`
+    );
   }
   const [, signedDataWrapper] = children(expect(token, 48, "token").content);
   const signedData = children(
@@ -350,8 +362,11 @@ async function verifyTimeStampResponse(bytes, digest2) {
   const signerInfos = children(expect(signedData.at(-1), 49, "signer infos").content);
   const signer = children(expect(signerInfos[0], 48, "signer info").content);
   const digestName = DIGEST_ALGORITHMS[algorithmOf(signer[2], "digest algorithm")];
-  const signatureHash = ECDSA_ALGORITHMS[algorithmOf(signer[4], "signature algorithm")];
-  if (!digestName || !signatureHash) throw new Error("Unsupported timestamp signature algorithm");
+  const sigAlgOid = algorithmOf(signer[4], "signature algorithm");
+  const sigAlg = ECDSA_ALGORITHMS[sigAlgOid] ? { kind: "ecdsa", hash: ECDSA_ALGORITHMS[sigAlgOid] } : sigAlgOid === OID.rsaEncryption && digestName ? { kind: "rsa", hash: digestName } : RSA_ALGORITHMS[sigAlgOid] ? { kind: "rsa", hash: RSA_ALGORITHMS[sigAlgOid] } : null;
+  if (!digestName || !sigAlg) {
+    throw new Error("Unsupported timestamp signature algorithm");
+  }
   const signedAttrs = expect(signer[3], 160, "signed attributes");
   const signature = expect(signer[5], 4, "signature").content;
   const attributes = new Map(
@@ -380,20 +395,25 @@ async function verifyTimeStampResponse(bytes, digest2) {
   const signedBytes = Uint8Array.from(signedAttrs.raw);
   signedBytes[0] = 49;
   for (const authority of TRUSTED_AUTHORITIES) {
+    if (authority.kind !== sigAlg.kind) continue;
+    const importAlg = authority.kind === "ecdsa" ? { name: "ECDSA", namedCurve: authority.curve } : { name: "RSASSA-PKCS1-v1_5", hash: sigAlg.hash };
+    const verifyAlg = authority.kind === "ecdsa" ? { name: "ECDSA", hash: sigAlg.hash } : "RSASSA-PKCS1-v1_5";
+    const sigBytes = authority.kind === "ecdsa" ? ecdsaSignatureToRaw(signature, authority.fieldBytes) : signature;
     const key = await crypto.subtle.importKey(
       "spki",
       webCryptoBytes(fromBase64(authority.spki)),
-      { name: "ECDSA", namedCurve: authority.curve },
+      importAlg,
       false,
       ["verify"]
     );
-    const valid = await crypto.subtle.verify(
-      { name: "ECDSA", hash: signatureHash },
+    if (await crypto.subtle.verify(
+      verifyAlg,
       key,
-      webCryptoBytes(ecdsaSignatureToRaw(signature, authority.fieldBytes)),
+      webCryptoBytes(sigBytes),
       webCryptoBytes(signedBytes)
-    );
-    if (valid) return { authority: authority.name, time };
+    )) {
+      return { authority: authority.name, time };
+    }
   }
   throw new Error("Not signed by a trusted timestamp authority");
 }
