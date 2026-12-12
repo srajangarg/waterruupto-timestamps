@@ -1,0 +1,10 @@
+{
+  "sequence": 51,
+  "sealedAt": "2026-12-12T00:00:35.252Z",
+  "leafCount": 444,
+  "digest": "0f471f94a8f84e2fc6e569f1cc4dc73fe45edab0d773d151e57b5b0f7349cdbd",
+  "bitcoinBlockHeight": 979741,
+  "bitcoinBlockTime": "2026-12-12T02:04:30.000Z",
+  "rfc3161Url": "https://timestamp.sectigo.com",
+  "rfc3161Time": "2026-12-12T00:00:37.000Z"
+}
